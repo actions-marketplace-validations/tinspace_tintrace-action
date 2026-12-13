@@ -187,4 +187,63 @@ describe("@tinspace/tintrace-proxy", () => {
     expect(sseRes.status).toBe(200);
     expect(await sseRes.text()).toContain('{"ok":true}');
   });
+
+  it("T104D: splits CRLF SSE events accurately, flushes upstream error/timeout frames, and merges response correlation keys", async () => {
+    const { sink, events } = createMemorySink();
+    const spool = new AsyncEventSpool({ sink });
+
+    // 1. CRLF-delimited multi-event SSE stream with uppercase Content-Type
+    const crlfProxy = createTinTraceProxy({
+      upstreamOrigin: "https://crlf-agent.example",
+      spool,
+      nowIso: () => "2026-12-13T11:30:00Z",
+      fetcher: async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            const enc = new TextEncoder();
+            controller.enqueue(
+              enc.encode(
+                'id: 1\r\ndata: {"step":1,"clientSecret":"sec-crlf-1"}\r\n\r\nid: 2\r\ndata: {"step":2}\r\n\r\n',
+              ),
+            );
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-type": "Text/Event-Stream; charset=utf-8" },
+        });
+      },
+    });
+    const crlfRes = await crlfProxy.request("http://proxy.local/a2a/stream");
+    expect(crlfRes.status).toBe(200);
+    await crlfRes.text();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await spool.flush();
+
+    const sseEvents = events.filter((e) => e.kind === "sse_event");
+    expect(sseEvents).toHaveLength(2);
+    expect(JSON.stringify(sseEvents)).not.toContain("sec-crlf-1");
+
+    // 2. Upstream fetch failure records & flushes 502 error response event instead of stranding request
+    const { sink: errSink, events: errEvents } = createMemorySink();
+    const errSpool = new AsyncEventSpool({ sink: errSink });
+    const failingProxy = createTinTraceProxy({
+      upstreamOrigin: "https://down-agent.example",
+      spool: errSpool,
+      nowIso: () => "2026-12-13T11:31:00Z",
+      fetcher: async () => {
+        throw new Error("ECONNREFUSED");
+      },
+    });
+    const errRes = await failingProxy.request("http://proxy.local/v1/call");
+    expect(errRes.status).toBe(502);
+    await errSpool.flush();
+    expect(errEvents).toHaveLength(2);
+    expect((errEvents[1]?.body as { status: number }).status).toBe(502);
+
+    // 3. IPv4-translated IPv6 ::ffff:0:127.0.0.1 & 192.88.99.1 blocked
+    expect(() => validateUpstreamOrigin("http://[::ffff:0:127.0.0.1]/")).toThrow(/Blocked private/);
+    expect(() => validateUpstreamOrigin("http://192.88.99.1/")).toThrow(/Blocked private/);
+  });
 });

@@ -124,6 +124,15 @@ function suiteKeyDecision(
 
 const MAX_PAYMENT_HEADER_BYTES = 16_384;
 
+function decodeBase64OrBase64Url(encoded: string): string {
+  const normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized) || normalized.length % 4 === 1) {
+    throw new Error("Invalid base64 encoding");
+  }
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+  return atob(padded);
+}
+
 function parsePaymentHeader(
   paySig: string,
   pricing: (typeof TIN_SUITE_CREDIT_COSTS)[SuiteOperation],
@@ -135,7 +144,7 @@ function parsePaymentHeader(
     };
   }
   try {
-    const raw = JSON.parse(atob(paySig)) as unknown;
+    const raw = JSON.parse(decodeBase64OrBase64Url(paySig)) as unknown;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       return { ok: false, decision: unauthorizedDecision(pricing, "Malformed Payment-Signature header") };
     }
@@ -162,14 +171,56 @@ function parsePaymentHeader(
 
     const accepted = (decoded.accepted as Record<string, unknown> | undefined) ?? undefined;
     const payload = (decoded.payload as Record<string, unknown> | undefined) ?? undefined;
+    const authObj =
+      payload?.authorization &&
+      typeof payload.authorization === "object" &&
+      !Array.isArray(payload.authorization)
+        ? (payload.authorization as Record<string, unknown>)
+        : undefined;
 
     const candidates: Array<string> = [];
-    for (const rawNet of [decoded.network, accepted?.network, payload?.network]) {
+    for (const rawNet of [
+      decoded.network,
+      accepted?.network,
+      payload?.network,
+      authObj?.network,
+    ]) {
       if (rawNet !== undefined) {
         if (typeof rawNet !== "string" || rawNet.trim().length === 0) {
           return { ok: false, decision: unauthorizedDecision(pricing, "Malformed Payment-Signature network") };
         }
         candidates.push(rawNet.trim());
+      }
+    }
+
+    for (const rawChainId of [
+      decoded.chainId,
+      decoded.chain_id,
+      accepted?.chainId,
+      accepted?.chain_id,
+      payload?.chainId,
+      payload?.chain_id,
+      authObj?.chainId,
+      authObj?.chain_id,
+    ]) {
+      if (rawChainId !== undefined) {
+        if (typeof rawChainId === "number") {
+          if (rawChainId !== 84532) {
+            return {
+              ok: false,
+              decision: unauthorizedDecision(
+                pricing,
+                `Refused x402 payment on non-sandbox chainId '${String(rawChainId)}'`,
+              ),
+            };
+          }
+          candidates.push("eip155:84532");
+        } else if (typeof rawChainId === "string" && rawChainId.trim().length > 0) {
+          const cleanChain = rawChainId.trim();
+          candidates.push(cleanChain === "84532" ? "eip155:84532" : cleanChain);
+        } else {
+          return { ok: false, decision: unauthorizedDecision(pricing, "Malformed Payment-Signature chainId") };
+        }
       }
     }
 

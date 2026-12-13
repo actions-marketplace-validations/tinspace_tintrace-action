@@ -172,4 +172,90 @@ describe("@tinspace/tintrace-hono", () => {
     expect(events).toHaveLength(3);
     expect(String((events[1]!.body as { payload: unknown }).payload)).toContain("...[TRUNCATED]");
   });
+
+  it("T104D benign FP & adversarial FN corpus: preserves prose/UUIDs/non-JWK d, redacts camelCase/JWK/DB URLs/canary-bypasses, merges response corr, and records thrown handler errors", async () => {
+    // Benign FP checks: prose, UUIDs, SHA-256, Ed25519 pubkey, non-JWK "d" must stay intact
+    const benign = {
+      proseBasic: "Basic authentication and basic usage of the API plan.",
+      proseBearer: "The bearer of bad news asked about bearer token authentication.",
+      uuid: "550e8400-e29b-41d4-a716-446655440000",
+      sha256: "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      pubKey: "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      svg: { x: 1, y: 2, d: "M0 0 L10 10 Z" },
+    };
+    expect(redactJsonValue(benign)).toEqual(benign);
+    expect(redactText("Bearer\nnextline")).toBe("Bearer\nnextline");
+
+    // Adversarial FN checks: camelCase keys, JWK private params, DB URL creds, canary prefix bypass, provider tokens
+    const adv = redactJsonValue({
+      clientSecret: "raw-cs-1",
+      accessToken: "raw-at-2",
+      webhookSecret: "raw-wh-3",
+      paymentSignature: "raw-ps-4",
+      jwk: { kty: "RSA", n: "pub-n", d: "priv-d-5", p: "priv-p-6", q: "priv-q-7" },
+      jwkOct: { kty: "oct", k: "sym-k-8" },
+      dbUrl: "postgres://admin:dbpass-9@db.local/app wss://u:wspass-10@ws.example/feed",
+      canaryBypass: '{"password":"TINLAB_CANARY_1 raw-pass-11"} ?api-key=kebab-12&accessToken=camel-13&password=TINLAB_CANARY_2:leaked-14',
+      basicAndProviders: "Basic dXNlcjpwYXNz xoxb-1234567890-abcdef1234 whsec_abcdef1234567890 tt_live_1234567890abcdef",
+    }) as Record<string, unknown>;
+    const dumped = JSON.stringify(adv);
+    for (const secret of [
+      "raw-cs-1",
+      "raw-at-2",
+      "raw-wh-3",
+      "raw-ps-4",
+      "priv-d-5",
+      "priv-p-6",
+      "priv-q-7",
+      "sym-k-8",
+      "dbpass-9",
+      "wspass-10",
+      "raw-pass-11",
+      "kebab-12",
+      "camel-13",
+      "leaked-14",
+      "dXNlcjpwYXNz",
+      "xoxb-1234567890-abcdef1234",
+      "whsec_abcdef1234567890",
+      "tt_live_1234567890abcdef",
+    ]) {
+      expect(dumped, `leaked ${secret}`).not.toContain(secret);
+    }
+    expect((adv.jwk as Record<string, unknown>).n).toBe("pub-n");
+    expect(redactJsonValue(adv)).toEqual(adv);
+
+    // Middleware merges response correlation keys (Mcp-Session-Id, result.requestState) and captures errors
+    const { sink, events } = createMemorySink();
+    const spool = new AsyncEventSpool({ sink });
+    const app = new Hono();
+    app.use("*", createTinTraceMiddleware({ spool, nowIso: () => "2026-12-13T11:00:00Z" }));
+    app.post("/rpc", (c) =>
+      c.json(
+        { jsonrpc: "2.0", id: "7", result: { requestState: "mrtr_state_77", ok: true } },
+        200,
+        { "mcp-session-id": "sess_resp_77" },
+      ),
+    );
+    app.get("/boom", () => {
+      throw new Error("boom with sk-live-secret-1234567890abcdef");
+    });
+
+    const rpcRes = await app.request("http://agent.local/rpc", {
+      method: "POST",
+      headers: { "content-type": "Application/JSON" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: "7", method: "tools/list" }),
+    });
+    expect(rpcRes.status).toBe(200);
+
+    const boomRes = await app.request("http://agent.local/boom");
+    expect(boomRes.status).toBe(500);
+    await spool.flush();
+
+    expect(events[0]?.proto).toBe("mcp");
+    expect(events[1]?.corr.mcp_session_id).toBe("sess_resp_77");
+    expect(events[1]?.corr.mrtr_request_state).toBe("mrtr_state_77");
+    expect(events.length).toBe(4);
+    expect((events[3]?.body as { status: number }).status).toBe(500);
+    expect(JSON.stringify(events)).not.toContain("sk-live-secret-1234567890abcdef");
+  });
 });

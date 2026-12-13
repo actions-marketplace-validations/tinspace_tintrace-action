@@ -106,24 +106,24 @@ export class AsyncEventSpool {
     if (this.flushing) {
       return this.flushing;
     }
-    const work = this.drain().finally(() => {
-      if (this.flushing === work) {
-        this.flushing = null;
-      }
-    });
+    const work = this.drain();
     this.flushing = work;
     return work;
   }
 
   private async drain(): Promise<void> {
-    while (this.queue.length > 0) {
-      const batch = this.queue.splice(0, this.maxBatchSize);
-      try {
-        await this.sink.send(batch);
-        this.metrics.delivered += batch.length;
-      } catch {
-        this.metrics.sinkErrors += 1;
+    try {
+      while (this.queue.length > 0) {
+        const batch = this.queue.splice(0, this.maxBatchSize);
+        try {
+          await this.sink.send(batch);
+          this.metrics.delivered += batch.length;
+        } catch {
+          this.metrics.sinkErrors += 1;
+        }
       }
+    } finally {
+      this.flushing = null;
     }
   }
 

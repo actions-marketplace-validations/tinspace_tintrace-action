@@ -159,4 +159,50 @@ describe("@tinspace/suite-auth unified Tin Suite identity & credits", () => {
     expect(constantTimeEquals("abc123", "abc124")).toBe(false);
     expect(constantTimeEquals("abc", "abcd")).toBe(false);
   });
+
+  it("T104D: accepts valid unpadded Base64URL Payment-Signature (FP fix) and blocks nested authorization network/chainId mainnet bypasses (FN fix)", () => {
+    // Valid Base64URL (unpadded, containing '-' or '_') must NOT be falsely rejected
+    const payloadJson = JSON.stringify({
+      x402Version: 2,
+      accepted: { network: "eip155:84532" },
+      payload: { memo: "subjects?_d=1>>2" },
+    });
+    const b64Url = btoa(payloadJson).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const okUrl = evaluateSuiteAuth(
+      new Headers({ "payment-signature": b64Url }),
+      "tintrace.diff",
+      { allowMockX402: true },
+    );
+    expect(okUrl.authorized).toBe(true);
+
+    // Mainnet hidden inside payload.authorization.network must be rejected
+    const nestedMainnet = btoa(
+      JSON.stringify({
+        x402Version: 2,
+        accepted: { network: "eip155:84532" },
+        payload: { authorization: { network: "eip155:8453" } },
+      }),
+    );
+    const blockedNested = evaluateSuiteAuth(
+      new Headers({ "payment-signature": nestedMainnet }),
+      "tintrace.diff",
+      { allowMockX402: true },
+    );
+    expect(blockedNested.authorized).toBe(false);
+
+    // Mainnet hidden via numeric chainId: 8453 must be rejected
+    const badChainId = btoa(
+      JSON.stringify({
+        x402Version: 2,
+        accepted: { network: "eip155:84532" },
+        payload: { authorization: { chainId: 8453 } },
+      }),
+    );
+    const blockedChainId = evaluateSuiteAuth(
+      new Headers({ "payment-signature": badChainId }),
+      "tintrace.diff",
+      { allowMockX402: true },
+    );
+    expect(blockedChainId.authorized).toBe(false);
+  });
 });

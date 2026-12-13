@@ -16,11 +16,18 @@ export const SENSITIVE_HEADER_NAMES = new Set<string>([
   "x-access-token",
   "api-key",
   "x-amz-security-token",
+  "x-amz-signature",
+  "x-amz-credential",
+  "x-webhook-secret",
+  "x-csrf-token",
+  "x-api-token",
+  "x-session-token",
 ]);
 
 export const SENSITIVE_JSON_KEYS = new Set<string>([
   ...SENSITIVE_HEADER_NAMES,
   "payment_signature",
+  "x_payment_signature",
   "apikey",
   "api_key",
   "secret",
@@ -29,45 +36,168 @@ export const SENSITIVE_JSON_KEYS = new Set<string>([
   "refresh_token",
   "oauth_token",
   "id_token",
+  "auth_token",
+  "bearer_token",
+  "session_token",
   "password",
+  "passwd",
+  "passphrase",
   "privatekey",
   "private_key",
   "private_key_pem",
   "signing_key",
+  "signing_secret",
   "webhook_secret",
+  "secret_key",
+  "master_key",
+  "encryption_key",
+  "aws_secret_access_key",
   "seed",
   "mnemonic",
-  "d",
   "hmac_salt",
   "token",
+]);
+
+function normalizeKeyIdent(key: string): string {
+  return key.toLowerCase().replace(/[-_]/g, "");
+}
+
+const NORMALIZED_SENSITIVE_JSON_KEYS = new Set<string>(
+  Array.from(SENSITIVE_JSON_KEYS, (k) => normalizeKeyIdent(k)),
+);
+
+const JWK_PRIVATE_KEYS = new Set<string>(["d", "p", "q", "dp", "dq", "qi", "oth", "k"]);
+
+const NORMALIZED_SENSITIVE_QUERY_KEYS = new Set<string>([
+  "apikey",
+  "xapikey",
+  "token",
+  "accesstoken",
+  "refreshtoken",
+  "idtoken",
+  "authtoken",
+  "sessiontoken",
+  "secret",
+  "clientsecret",
+  "webhooksecret",
+  "password",
+  "passwd",
+  "auth",
+  "paymentsignature",
+  "xpayment",
+  "xamzsecuritytoken",
+  "xamzsignature",
+  "xamzcredential",
+  "awssecretaccesskey",
+]);
+
+const BEARER_PROSE_STOPWORDS = new Set<string>([
+  "of",
+  "is",
+  "are",
+  "was",
+  "were",
+  "be",
+  "to",
+  "in",
+  "for",
+  "with",
+  "from",
+  "the",
+  "a",
+  "an",
+  "and",
+  "or",
+  "by",
+  "as",
+  "at",
+  "on",
+  "not",
+  "no",
+  "token",
+  "tokens",
+  "auth",
+  "authentication",
+  "authorization",
+  "header",
+  "headers",
+  "scheme",
+  "prefix",
+  "format",
+  "credentials",
+  "credential",
+  "mode",
+  "type",
+  "flow",
+  "grant",
+  "missing",
+  "required",
+  "invalid",
+  "expired",
+  "redacted",
 ]);
 
 export const MAX_REDACT_DEPTH = 64;
 
 const EXACT_REDACTED_RE = /^\[REDACTED(?:_[A-Z0-9_]+)?\]$/;
 const EXACT_HMAC_TAG_RE = /^hmac-sha256:[A-Za-z0-9_-]+:[0-9a-f]{64}$/;
+const EXACT_CANARY_RE = /^TIN(?:TRACE|LAB)_CANARY_[A-Za-z0-9_-]+$/;
 
 export function isAlreadyRedactedValue(val: string): boolean {
   return EXACT_REDACTED_RE.test(val) || EXACT_HMAC_TAG_RE.test(val);
 }
 
+function isSensitiveJsonKey(key: string, parentIsJwk: boolean): boolean {
+  if (NORMALIZED_SENSITIVE_JSON_KEYS.has(normalizeKeyIdent(key))) {
+    return true;
+  }
+  return parentIsJwk && JWK_PRIVATE_KEYS.has(key.toLowerCase());
+}
+
+function isLikelyBearerToken(tok: string): boolean {
+  const trimmed = tok.replace(/[,.;)\]}]+$/, "");
+  if (trimmed.length < 4) return false;
+  if (BEARER_PROSE_STOPWORDS.has(trimmed.toLowerCase())) return false;
+  if (trimmed.length >= 8) return true;
+  return /[0-9\-_.:+/=]/.test(trimmed);
+}
+
+function isLikelyBasicCredential(tok: string): boolean {
+  const trimmed = tok.replace(/[,.;)\]}]+$/, "");
+  if (trimmed.length < 4) return false;
+  if (trimmed.includes(":") && trimmed.length >= 3) return true;
+  if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(trimmed)) {
+    try {
+      const normalized = trimmed.replace(/-/g, "+").replace(/_/g, "/");
+      const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+      const decoded = atob(padded);
+      if (decoded.includes(":") && /^[\x20-\x7e]+$/.test(decoded)) {
+        return true;
+      }
+    } catch {
+      // Not valid base64; fall through to token entropy heuristic.
+    }
+  }
+  return trimmed.length >= 8 && /[0-9+/=_-]/.test(trimmed);
+}
+
 export function placeholderForKey(key: string): string {
-  const lower = key.toLowerCase();
-  if (lower === "payment-signature" || lower === "payment_signature" || lower === "x-payment") {
+  const norm = normalizeKeyIdent(key);
+  if (norm === "paymentsignature" || norm === "xpayment" || norm === "xpaymentsignature") {
     return "[REDACTED_PAYMENT_SIG]";
   }
   if (
-    lower === "authorization" ||
-    lower === "proxy-authorization" ||
-    lower === "cookie" ||
-    lower === "set-cookie"
+    norm === "authorization" ||
+    norm === "proxyauthorization" ||
+    norm === "cookie" ||
+    norm === "setcookie"
   ) {
     return "[REDACTED_AUTH_HEADER]";
   }
-  if (lower === "private_key_pem") {
+  if (norm === "privatekeypem") {
     return "[REDACTED_PEM_KEY]";
   }
-  if (lower.includes("api-key") || lower.includes("api_key") || lower === "apikey") {
+  if (norm.includes("apikey")) {
     return "[REDACTED_API_KEY]";
   }
   return "[REDACTED_SECRET]";
@@ -75,15 +205,16 @@ export function placeholderForKey(key: string): string {
 
 export function redactText(input: string): string {
   let out = input;
+  const textHasJwkKty = out.includes('"kty"');
 
   // 1. Inline HTTP sensitive headers at line starts (checked before inline Bearer/sk rules)
   out = out.replace(
-    /(^|\n)([A-Za-z0-9-]+):[ \t]*([^\r\n]*)/g,
-    (full, lead: string, hdr: string, val: string) => {
+    /(^|\r?\n)([ \t]*)([A-Za-z0-9-]+):[ \t]*([^\r\n]*)/g,
+    (full, lead: string, indent: string, hdr: string, val: string) => {
       const lower = hdr.toLowerCase();
       if (!SENSITIVE_HEADER_NAMES.has(lower)) return full;
       if (isAlreadyRedactedValue(val.trim())) return full;
-      return `${lead}${hdr}: ${placeholderForKey(lower)}`;
+      return `${lead}${indent}${hdr}: ${placeholderForKey(lower)}`;
     },
   );
 
@@ -93,50 +224,61 @@ export function redactText(input: string): string {
     "[REDACTED_PEM_KEY]",
   );
 
-  // 3. Canaries & typed inline tokens
+  // 3. Canaries & typed inline tokens (run before generic JSON field rule so sk-/ghp-/JWT keep typed placeholders)
   out = out.replace(/TIN(?:TRACE|LAB)_CANARY_[A-Za-z0-9_-]+/g, "[REDACTED_CANARY]");
   out = out.replace(
     /\b(?:github_pat_[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9_-]{10,})\b/g,
     "[REDACTED_GITHUB_TOKEN]",
   );
   out = out.replace(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, "[REDACTED_AWS_KEY]");
+  out = out.replace(/\bAIza[A-Za-z0-9_-]{35}\b/g, "[REDACTED_API_KEY]");
   out = out.replace(/\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+\b/g, "[REDACTED_JWT]");
   out = out.replace(
-    /\b(?:ts_live_|ts_test_|tp_live_|tl_live_|tl_test_)[A-Za-z0-9_-]{8,}\b/g,
+    /\b(?:ts_live_|ts_test_|tp_live_|tp_test_|tl_live_|tl_test_|tt_live_|tt_test_)[A-Za-z0-9_-]{8,}\b/g,
     "[REDACTED_API_KEY]",
   );
+  out = out.replace(/\bxox[bpars]-[A-Za-z0-9_-]{10,}\b/g, "[REDACTED_API_KEY]");
+  out = out.replace(/\b(?:whsec_|rk_live_|rk_test_)[A-Za-z0-9_-]{12,}\b/g, "[REDACTED_API_KEY]");
+  out = out.replace(/\b(?:npm_|pypi-|hf_)[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_API_KEY]");
   out = out.replace(/\b(?:sk-|sk_)[A-Za-z0-9_-]{12,}\b/g, "[REDACTED_API_KEY]");
 
-  // 4. Inline JSON string fields for sensitive keys (e.g. "password": "...")
+  // 4. Inline JSON string fields for sensitive keys (catches remaining raw values & canary-prefixed tails)
   out = out.replace(
     /"([A-Za-z0-9_-]+)"(\s*:\s*)"((?:\\.|[^"\\])*)"/g,
     (full, key: string, sep: string, val: string) => {
-      const lower = key.toLowerCase();
-      if (!SENSITIVE_JSON_KEYS.has(lower)) return full;
-      if (
-        isAlreadyRedactedValue(val) ||
-        val.startsWith("TINLAB_CANARY_") ||
-        val.startsWith("TINTRACE_CANARY_")
-      ) {
+      if (!isSensitiveJsonKey(key, textHasJwkKty)) return full;
+      if (isAlreadyRedactedValue(val) || EXACT_CANARY_RE.test(val)) {
         return full;
       }
-      return `"${key}"${sep}"${placeholderForKey(lower)}"`;
+      return `"${key}"${sep}"${placeholderForKey(key)}"`;
     },
   );
 
   // 5. URL credentials, query secrets, and Bearer/Basic tokens
-  out = out.replace(/(https?:\/\/)([^/@\s"']+)@/gi, (_, scheme: string, creds: string) =>
-    isAlreadyRedactedValue(creds) ? `${scheme}${creds}@` : `${scheme}[REDACTED_URL_CREDENTIAL]@`,
+  out = out.replace(
+    /((?:https?|wss?|postgres(?:ql)?|mysql|rediss?|mongodb(?:\+srv)?|amqps?|ftps?):\/\/)([^/@\s"']+)@/gi,
+    (_, scheme: string, creds: string) =>
+      isAlreadyRedactedValue(creds) ? `${scheme}${creds}@` : `${scheme}[REDACTED_URL_CREDENTIAL]@`,
   );
   out = out.replace(
-    /([?&](?:api_key|apikey|token|access_token|refresh_token|id_token|secret|password|auth|payment_signature)=)([^&#\s"']+)/gi,
-    (_, prefix: string, val: string) =>
-      isAlreadyRedactedValue(val) ? `${prefix}${val}` : `${prefix}[REDACTED_QUERY_SECRET]`,
+    /([?&])([A-Za-z0-9_-]+)=([^&#\s"')>},]+)/g,
+    (full, sep: string, key: string, val: string) => {
+      if (!NORMALIZED_SENSITIVE_QUERY_KEYS.has(normalizeKeyIdent(key))) return full;
+      if (isAlreadyRedactedValue(val) || EXACT_CANARY_RE.test(val)) return full;
+      return `${sep}${key}=[REDACTED_QUERY_SECRET]`;
+    },
   );
   out = out.replace(
-    /\b(Bearer|Basic)\s+([^\s"']+)/gi,
-    (_, scheme: string, tok: string) =>
-      isAlreadyRedactedValue(tok) ? `${scheme} ${tok}` : `${scheme} [REDACTED]`,
+    /\b(Bearer|Basic)([ \t]+)([^\s"']+)/gi,
+    (full, scheme: string, _sp: string, tok: string) => {
+      if (isAlreadyRedactedValue(tok)) return full;
+      const isBasic = scheme.toLowerCase() === "basic";
+      const looksLikeSecret = isBasic
+        ? isLikelyBasicCredential(tok)
+        : isLikelyBearerToken(tok);
+      if (!looksLikeSecret) return full;
+      return isBasic ? "Basic [REDACTED]" : "Bearer [REDACTED]";
+    },
   );
   return out;
 }
@@ -157,7 +299,8 @@ export function redactHeaders(
   for (const [rawKey, rawVal] of entries) {
     const lower = rawKey.toLowerCase();
     if (SENSITIVE_HEADER_NAMES.has(lower)) {
-      result[lower] = isAlreadyRedactedValue(rawVal) ? rawVal : placeholderForKey(lower);
+      const trimmed = rawVal.trim();
+      result[lower] = isAlreadyRedactedValue(trimmed) ? trimmed : placeholderForKey(lower);
     } else {
       result[lower] = redactText(rawVal);
     }
@@ -179,15 +322,16 @@ export function redactJsonValue(value: unknown, depth = 0): unknown {
     return value.map((item) => redactJsonValue(item, depth + 1));
   }
   if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    const isJwkObj = entries.some(([k]) => k.toLowerCase() === "kty");
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    for (const [k, v] of entries) {
       if (UNSAFE_OBJECT_KEYS.has(k)) continue;
-      const lower = k.toLowerCase();
       const redacted =
-        SENSITIVE_JSON_KEYS.has(lower) && v !== null && v !== undefined
+        isSensitiveJsonKey(k, isJwkObj) && v !== null && v !== undefined
           ? typeof v === "string" && isAlreadyRedactedValue(v)
             ? v
-            : placeholderForKey(lower)
+            : placeholderForKey(k)
           : redactJsonValue(v, depth + 1);
       Object.defineProperty(out, k, {
         value: redacted,
