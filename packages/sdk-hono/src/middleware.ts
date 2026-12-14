@@ -40,17 +40,33 @@ export function detectProtocol(headers: Headers, pathname: string, body: unknown
     const method = typeof obj.method === "string" ? obj.method : "";
     if (
       method === "tools/call" ||
+      method === "tools/list" ||
       method === "initialize" ||
       method === "server/discover" ||
       method === "subscriptions/listen" ||
-      typeof obj._meta === "object"
+      method === "resources/list" ||
+      method === "resources/read" ||
+      method === "prompts/list" ||
+      method === "prompts/get" ||
+      method === "ping" ||
+      method.startsWith("notifications/") ||
+      (obj._meta !== null && typeof obj._meta === "object")
     ) {
       return "mcp";
     }
     if (
       method === "SendMessage" ||
       method === "SendStreamingMessage" ||
+      method === "GetTask" ||
+      method === "ListTasks" ||
+      method === "CancelTask" ||
+      method === "SubscribeToTask" ||
+      method === "GetExtendedAgentCard" ||
       method === "message/send" ||
+      method === "message/stream" ||
+      method === "tasks/get" ||
+      method === "tasks/list" ||
+      method === "tasks/cancel" ||
       typeof obj.taskId === "string"
     ) {
       return "a2a";
@@ -91,6 +107,37 @@ export function extractCorrelationKeys(
     }
     if (params && typeof params.taskId === "string") corr.task_id = params.taskId;
     if (params && typeof params.contextId === "string") corr.context_id = params.contextId;
+    const result =
+      obj.result && typeof obj.result === "object" && !Array.isArray(obj.result)
+        ? (obj.result as Record<string, unknown>)
+        : null;
+    if (result) {
+      if (!corr.mrtr_request_state && typeof result.requestState === "string") {
+        corr.mrtr_request_state = result.requestState;
+      }
+      const resMeta =
+        result._meta && typeof result._meta === "object"
+          ? (result._meta as Record<string, unknown>)
+          : null;
+      if (!corr.traceparent && resMeta && typeof resMeta.traceparent === "string") {
+        corr.traceparent = resMeta.traceparent;
+      }
+      const resTask =
+        result.task && typeof result.task === "object"
+          ? (result.task as Record<string, unknown>)
+          : null;
+      if (!corr.task_id) {
+        if (typeof result.taskId === "string") corr.task_id = result.taskId;
+        else if (resTask && typeof resTask.id === "string") corr.task_id = resTask.id;
+        else if (typeof result.id === "string") corr.task_id = result.id;
+      }
+      if (!corr.context_id) {
+        if (typeof result.contextId === "string") corr.context_id = result.contextId;
+        else if (resTask && typeof resTask.contextId === "string") {
+          corr.context_id = resTask.contextId;
+        }
+      }
+    }
   }
   return corr;
 }
@@ -155,8 +202,12 @@ async function readBoundedBody(
     const { text, truncated } = await readStreamTextBounded(cloned, maxBytes);
     const sliced = truncated ? `${text}...[TRUNCATED]` : text;
     if (!sliced.trim()) return null;
-    const contentType = streamContainer.headers.get("content-type") ?? "";
-    if (!truncated && (contentType.includes("json") || sliced.trimStart().startsWith("{"))) {
+    const contentType = (streamContainer.headers.get("content-type") ?? "").toLowerCase();
+    const trimmedStart = sliced.trimStart();
+    if (
+      !truncated &&
+      (contentType.includes("json") || trimmedStart.startsWith("{") || trimmedStart.startsWith("["))
+    ) {
       try {
         return redactJsonValue(JSON.parse(sliced));
       } catch {
@@ -208,22 +259,48 @@ export function createTinTraceMiddleware(options: TinTraceMiddlewareOptions): Mi
       },
     };
 
+    let caughtError: unknown = null;
     try {
       await next();
+    } catch (err) {
+      caughtError = err;
+      throw err;
     } finally {
       const res = c.res;
       options.spool.enqueue(reqEvent);
-      if (res) {
-        const resContentType = res.headers.get("content-type") ?? "";
+      if (caughtError !== null && (!res || res.status === 404)) {
+        const errMsg =
+          caughtError instanceof Error ? redactText(caughtError.message) : "Unhandled handler error";
+        options.spool.enqueue({
+          schemaVersion: "tintrace.event/v0",
+          ts: nowIso(),
+          kind: "http_response",
+          proto,
+          direction: "outbound",
+          corr,
+          body: {
+            status: 500,
+            duration_ms: Math.max(0, Date.now() - startedMs),
+            headers: {},
+            error: errMsg,
+            payload: null,
+          },
+        });
+      } else if (res) {
+        const resContentType = (res.headers.get("content-type") ?? "").toLowerCase();
         const isStreaming = resContentType.includes("text/event-stream");
         const resBody = isStreaming ? "[STREAMING_RESPONSE_OMITTED]" : await readBoundedBody(res, maxBodyBytes);
+        const resCorr: TinTraceCorrelationKeys = {
+          ...corr,
+          ...extractCorrelationKeys(res.headers, resBody),
+        };
         const resEvent: TinTraceEvent = {
           schemaVersion: "tintrace.event/v0",
           ts: nowIso(),
           kind: "http_response",
           proto: res.status === 402 ? "x402" : proto,
           direction: "outbound",
-          corr,
+          corr: resCorr,
           body: {
             status: res.status,
             duration_ms: Math.max(0, Date.now() - startedMs),

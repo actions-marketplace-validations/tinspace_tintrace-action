@@ -180,4 +180,27 @@ describe("@tinspace/tintrace-tap", () => {
     expect(fetchCalled).toBe(false);
     expect(spool.getMetrics().sinkErrors).toBe(1);
   });
+
+  it("T104D: scrubs path secrets in api_slug/rule_id and blocks IPv4-translated IPv6 sinks", async () => {
+    expect(() => assertCustomerOwnedSinkUrl("https://[::ffff:0:127.0.0.1]/hook")).toThrow(
+      /Refused private/,
+    );
+    expect(() => assertCustomerOwnedSinkUrl("https://192.88.99.1/hook")).toThrow(/Refused private/);
+
+    const { sink, events } = createMemorySink();
+    const { middleware, spool } = createTinplateTapMiddleware({
+      sink,
+      nowIso: () => "2026-12-13T12:00:00Z",
+    });
+    const app = new Hono();
+    app.use("*", middleware);
+    app.get("/v1/*", (c) => c.json({ ok: true }));
+    const res = await app.request("http://gateway.local/v1/sk-live-path-secret-1234567890");
+    expect(res.status).toBe(200);
+    await spool.flush();
+    expect(events).toHaveLength(1);
+    const dumped = JSON.stringify(events[0]);
+    expect(dumped).not.toContain("sk-live-path-secret-1234567890");
+    expect(dumped).toContain("[REDACTED_API_KEY]");
+  });
 });

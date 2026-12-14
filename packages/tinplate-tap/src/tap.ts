@@ -57,6 +57,7 @@ function isBlockedIpv4Octets(a: number, b: number, c: number, d: number): boolea
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 0 && c === 0) ||
     (a === 192 && b === 0 && c === 2) ||
+    (a === 192 && b === 88 && c === 99) ||
     (a === 192 && b === 168) ||
     (a === 198 && (b === 18 || b === 19)) ||
     (a === 198 && b === 51 && c === 100) ||
@@ -163,8 +164,8 @@ export function isBlockedPrivateIp(ip: string): boolean {
   if (isAllZeroPrefix(7) && (w[7] === 0 || w[7] === 1)) return true;
   // IPv4-compatible ::/96
   if (isAllZeroPrefix(6)) return true;
-  // IPv4-mapped ::ffff:0:0/96
-  if (isAllZeroPrefix(5) && w[5] === 0xffff) {
+  // IPv4-mapped ::ffff:0:0/96 and IPv4-translated ::ffff:0:0:0/96
+  if ((isAllZeroPrefix(5) && w[5] === 0xffff) || (isAllZeroPrefix(4) && w[4] === 0xffff && w[5] === 0)) {
     const a = (w[6]! >> 8) & 0xff;
     const b = w[6]! & 0xff;
     const c = (w[7]! >> 8) & 0xff;
@@ -175,9 +176,7 @@ export function isBlockedPrivateIp(ip: string): boolean {
   if (
     w[0] === 0x0064 &&
     w[1] === 0xff9b &&
-    (isAllZeroPrefix(6) ||
-      (w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0) ||
-      w[2] === 0x0001)
+    ((w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0) || w[2] === 0x0001)
   ) {
     return true;
   }
@@ -302,8 +301,8 @@ export function buildGuardrailEventFrame(input: GuardrailEventInput): TinTraceEv
     corr: input.traceparent ? { traceparent: input.traceparent } : {},
     body: {
       verdict: input.verdict,
-      rule_id: input.ruleId,
-      api_slug: input.apiSlug,
+      rule_id: redactText(input.ruleId),
+      api_slug: redactText(input.apiSlug),
       latency_ms: Math.max(0, Math.round(input.latencyMs)),
       status: input.status,
       request_id: input.requestId ?? null,
@@ -366,15 +365,19 @@ export function createTinplateTapMiddleware(options: TinplateTapOptions): {
 
   const middleware: MiddlewareHandler = async (c, next) => {
     const startMs = Date.now();
+    let handlerThrew = false;
     try {
       await next();
+    } catch (err) {
+      handlerThrew = true;
+      throw err;
     } finally {
-      const status = c.res?.status ?? 500;
+      const status = handlerThrew && (!c.res || c.res.status === 404) ? 500 : (c.res?.status ?? 500);
       const pathname = new URL(c.req.url).pathname;
       const slug = pathname.replace(/^\/v1\//, "") || "unknown";
       const frame = buildGuardrailEventFrame({
         ts: nowIso(),
-        verdict: resolveVerdict(c, status),
+        verdict: handlerThrew && status >= 500 ? "error" : resolveVerdict(c, status),
         ruleId: c.res?.headers.get("x-tinplate-rule-id") ?? `tinplate:${slug}`,
         apiSlug: slug,
         latencyMs: Date.now() - startMs,

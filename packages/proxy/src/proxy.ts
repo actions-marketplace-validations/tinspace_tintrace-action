@@ -55,6 +55,7 @@ function isBlockedIpv4Octets(a: number, b: number, c: number, d: number): boolea
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 0 && c === 0) ||
     (a === 192 && b === 0 && c === 2) ||
+    (a === 192 && b === 88 && c === 99) ||
     (a === 192 && b === 168) ||
     (a === 198 && (b === 18 || b === 19)) ||
     (a === 198 && b === 51 && c === 100) ||
@@ -139,8 +140,8 @@ export function isBlockedPrivateIp(ip: string): boolean {
   if (isAllZeroPrefix(7) && (w[7] === 0 || w[7] === 1)) return true;
   // IPv4-compatible ::/96
   if (isAllZeroPrefix(6)) return true;
-  // IPv4-mapped ::ffff:0:0/96
-  if (isAllZeroPrefix(5) && w[5] === 0xffff) {
+  // IPv4-mapped ::ffff:0:0/96 and IPv4-translated ::ffff:0:0:0/96
+  if ((isAllZeroPrefix(5) && w[5] === 0xffff) || (isAllZeroPrefix(4) && w[4] === 0xffff && w[5] === 0)) {
     const a = (w[6]! >> 8) & 0xff;
     const b = w[6]! & 0xff;
     const c = (w[7]! >> 8) & 0xff;
@@ -148,7 +149,7 @@ export function isBlockedPrivateIp(ip: string): boolean {
     return isBlockedIpv4Octets(a, b, c, d);
   }
   // NAT64 64:ff9b::/96 & 64:ff9b:1::/48
-  if (w[0] === 0x0064 && w[1] === 0xff9b && ((isAllZeroPrefix(6) || (w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0)) || w[2] === 0x0001)) {
+  if (w[0] === 0x0064 && w[1] === 0xff9b && ((w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0) || w[2] === 0x0001)) {
     return true;
   }
   // Teredo 2001::/32 & Documentation 2001:db8::/32
@@ -270,7 +271,9 @@ function stripHopHeaders(headers: Headers): Headers {
 
 function parseBodyText(text: string, contentType: string): unknown {
   if (!text.trim()) return null;
-  if (contentType.includes("json") || text.trimStart().startsWith("{")) {
+  const ct = contentType.toLowerCase();
+  const trimmedStart = text.trimStart();
+  if (ct.includes("json") || trimmedStart.startsWith("{") || trimmedStart.startsWith("[")) {
     try {
       return redactJsonValue(JSON.parse(text));
     } catch {
@@ -343,7 +346,7 @@ async function captureSseTeeBranch(
         break;
       }
       buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split("\n\n");
+      const parts = buffer.split(/\r\n\r\n|\n\n|\r\r/);
       buffer = parts.pop() ?? "";
       for (const chunk of parts) {
         const trimmed = chunk.trim();
@@ -360,7 +363,10 @@ async function captureSseTeeBranch(
         spool.enqueue(event);
       }
     }
-    if (buffer.trim()) {
+    buffer += decoder.decode();
+    for (const chunk of buffer.split(/\r\n\r\n|\n\n|\r\r/)) {
+      const trimmed = chunk.trim();
+      if (!trimmed) continue;
       spool.enqueue({
         schemaVersion: "tintrace.event/v0",
         ts: nowIso(),
@@ -368,7 +374,7 @@ async function captureSseTeeBranch(
         proto,
         direction: "outbound",
         corr,
-        body: { raw_sse: redactText(buffer.trim()) },
+        body: { raw_sse: redactText(trimmed) },
       });
     }
   } catch {
@@ -507,16 +513,32 @@ export function createTinTraceProxy(options: TinTraceProxyOptions): Hono {
         signal: upstreamController.signal,
       });
     } catch {
-      if (upstreamController.signal.aborted) {
-        return c.json({ ok: false, error: "Upstream request timed out" }, 504);
-      }
-      return c.json({ ok: false, error: "Upstream fetch failed" }, 502);
+      const timedOut = upstreamController.signal.aborted;
+      const errStatus = timedOut ? 504 : 502;
+      const errMsg = timedOut ? "Upstream request timed out" : "Upstream fetch failed";
+      options.spool.enqueue({
+        schemaVersion: "tintrace.event/v0",
+        ts: nowIso(),
+        kind: "http_response",
+        proto,
+        direction: "outbound",
+        corr,
+        body: {
+          status: errStatus,
+          duration_ms: Math.max(0, Date.now() - startedMs),
+          headers: {},
+          error: errMsg,
+          payload: null,
+        },
+      });
+      scheduleBackgroundFlush(c, options.spool);
+      return c.json({ ok: false, error: errMsg }, errStatus);
     } finally {
       clearTimeout(upstreamTimer);
     }
 
     const resHeaders = stripHopHeaders(upstreamRes.headers);
-    const contentType = upstreamRes.headers.get("content-type") ?? "";
+    const contentType = (upstreamRes.headers.get("content-type") ?? "").toLowerCase();
     const resProto = upstreamRes.status === 402 ? "x402" : proto;
 
     if (contentType.includes("text/event-stream") && upstreamRes.body) {
@@ -541,18 +563,23 @@ export function createTinTraceProxy(options: TinTraceProxyOptions): Hono {
     }
 
     const resText = await readResponseTextBounded(upstreamRes.clone(), maxCaptureBytes).catch(() => "");
+    const resParsed = parseBodyText(resText, contentType);
+    const resCorr: TinTraceCorrelationKeys = {
+      ...corr,
+      ...extractCorrelationKeys(upstreamRes.headers, resParsed),
+    };
     options.spool.enqueue({
       schemaVersion: "tintrace.event/v0",
       ts: nowIso(),
       kind: "http_response",
       proto: resProto,
       direction: "outbound",
-      corr,
+      corr: resCorr,
       body: {
         status: upstreamRes.status,
         duration_ms: Math.max(0, Date.now() - startedMs),
         headers: redactHeaders(upstreamRes.headers),
-        payload: parseBodyText(resText, contentType),
+        payload: resParsed,
       },
     });
     scheduleBackgroundFlush(c, options.spool);
