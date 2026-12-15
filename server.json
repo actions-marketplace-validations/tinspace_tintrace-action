@@ -3,7 +3,7 @@
   "name": "io.github.tinspace/tintrace",
   "title": "TinTrace Zero-Storage Agent Forensics MCP",
   "description": "Stateless MCP forensics (4 tools, 435 tokens) verifying SHA-256 hash-chained .tintrace cassettes.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "websiteUrl": "https://tintrace.dev",
   "repository": {
     "url": "https://github.com/tinspace/tintrace-action",
