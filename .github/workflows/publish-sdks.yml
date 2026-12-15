@@ -68,6 +68,9 @@ jobs:
             npm --prefix "packages/${pkg_dir}" run typecheck
           done
 
+      - name: Run SDK unit tests
+        run: npx vitest run
+
       - name: Pack @tinspace/* tarballs
         shell: bash
         run: |
