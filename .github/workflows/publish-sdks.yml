@@ -110,6 +110,6 @@ jobs:
           for pkg_dir in suite-auth sdk-hono proxy tinplate-tap; do
             (
               cd "packages/${pkg_dir}"
-              npm publish --provenance --access public
+              npm publish --provenance --access public --loglevel verbose
             )
           done
