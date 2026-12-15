@@ -1,6 +1,6 @@
 {
   "name": "@tinspace/tintrace-proxy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "publishConfig": {
     "access": "public",
@@ -18,7 +18,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@tinspace/tintrace-hono": "^0.1.0",
+    "@tinspace/tintrace-hono": "^0.1.1",
     "hono": "^4.7.10"
   }
 }

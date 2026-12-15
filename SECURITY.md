@@ -6,9 +6,9 @@ TinTrace builds zero-storage black-box recording, tamper-evident verification, s
 
 | Component | Version | Security Fixes |
 | --- | --- | --- |
-| Browser Viewer & Stateless API (`tintrace.dev`) | `0.1.0` | Active |
-| TinTrace CLI & GitHub Action (`tinspace/tintrace-action`) | `0.1.0` | Active |
-| TypeScript SDKs (`@tinspace/tintrace-hono`, `@tinspace/tintrace-proxy`, `@tinspace/tintrace-tap`, `@tinspace/suite-auth`) | `0.1.0` | Active |
+| Browser Viewer & Stateless API (`tintrace.dev`) | `0.1.1` | Active |
+| TinTrace CLI & GitHub Action (`tinspace/tintrace-action`) | `0.1.1` | Active |
+| TypeScript SDKs (`@tinspace/tintrace-hono`, `@tinspace/tintrace-proxy`, `@tinspace/tintrace-tap`, `@tinspace/suite-auth`) | `0.1.1` | Active |
 
 ## Reporting a Vulnerability
 

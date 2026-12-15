@@ -27,7 +27,7 @@ inputs:
   version:
     description: "TinTrace CLI release version to download when binary_path is not set."
     required: false
-    default: "0.1.0"
+    default: "0.1.1"
   repository:
     description: "GitHub repository (owner/repo) hosting TinTrace CLI releases."
     required: false

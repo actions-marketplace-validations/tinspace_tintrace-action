@@ -6,12 +6,12 @@
 [![GitHub Marketplace](https://img.shields.io/badge/GitHub_Marketplace-TinTrace_Action-2ea44f?logo=github)](https://github.com/marketplace/actions/tintrace-cassette-verify-diff-gate)
 [![Cursor / Grok-Build Plugin](https://img.shields.io/badge/Plugin_Directory-TinTrace_MCP-111827)](https://grok-build.directory/plugins/tintrace-zero-storage-agent-forensics)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.tinspace%2Ftintrace-6366f1)](https://registry.modelcontextprotocol.io/)
-[![GitHub Release](https://img.shields.io/github/v/release/tinspace/tintrace-action?label=Rust%20CLI&color=fbbf24)](https://github.com/tinspace/tintrace-action/releases/tag/v0.1.0)
+[![GitHub Release](https://img.shields.io/github/v/release/tinspace/tintrace-action?label=Rust%20CLI&color=fbbf24)](https://github.com/tinspace/tintrace-action/releases/tag/v0.1.1)
 [![npm @tinspace/tintrace-hono](https://img.shields.io/npm/v/%40tinspace%2Ftintrace-hono?label=npm%20%40tinspace%2Ftintrace-hono&color=fbbf24)](https://www.npmjs.com/package/@tinspace/tintrace-hono)
 [![TinLab 100/100 Agent Ready](https://img.shields.io/badge/TinLab_Readiness-100%2F100_Agent_Ready-22c55e)](https://tinlab.dev/ratings)
 
 > **Zero-storage black-box recorder, tamper-evident verifier, structural diff gate, and scenario exporter for MCP, A2A v1.0, and x402 v2.**
-> [Browser Viewer (tintrace.dev)](https://tintrace.dev) · [Official MCP Registry](https://registry.modelcontextprotocol.io/) · [Rust CLI v0.1.0](https://github.com/tinspace/tintrace-action/releases/tag/v0.1.0) · [npm SDK](https://www.npmjs.com/package/@tinspace/tintrace-hono) · [TinLab 100/100 Ratings](https://tinlab.dev/ratings) · [Glama Connector](https://glama.ai/mcp/connectors/io.github.tinspace/tintrace)
+> [Browser Viewer (tintrace.dev)](https://tintrace.dev) · [Official MCP Registry](https://registry.modelcontextprotocol.io/) · [Rust CLI v0.1.1](https://github.com/tinspace/tintrace-action/releases/tag/v0.1.1) · [npm SDK](https://www.npmjs.com/package/@tinspace/tintrace-hono) · [TinLab 100/100 Ratings](https://tinlab.dev/ratings) · [Glama Connector](https://glama.ai/mcp/connectors/io.github.tinspace/tintrace)
 
 Public distribution repository for the **TinTrace** GitHub Action (`tinspace/tintrace-action`), prebuilt CLI release binaries, and `@tinspace/*` TypeScript SDKs.
 
@@ -68,7 +68,7 @@ TinTrace supports **Streamable HTTP MCP** (`2024-11-05`, `2025-03-26`, `2025-06-
 | --- | --- | --- | --- | --- |
 | `verify_cassette` | None | **Run first** to verify SHA-256 JCS hash chain & Ed25519 checkpoints (not for diagnosis/diffs/export). | `cassette` (`.tintrace` JSONL) | `status` (`valid`, `valid_unsigned`, `incomplete`, `tampered`, `invalid_format`), `complete`, `tamper_detected`, `frame_count`, `checkpoint_count`, `verified_through_checkpoint`, `uncheckpointed_tail_frames`, `errors[]` |
 | `explain_failure` | None | Diagnose guardrail blocks, JSON-RPC `body.error`, or unsettled `x402_settlement` in a **single run**. | `cassette` (`.tintrace` JSONL) | `frame_count`, `incident_count`, `incidents[]` (`{seq, kind, proto, body}`) |
-| `diff_runs` | Optional HTTP `X-TinSuite-Key` / `Payment-Signature` header if paywalled | Compare **two runs** (`baseline` vs `candidate`) for protocol/guardrail/HMAC regressions. | `baseline`, `candidate` (`.tintrace` JSONL) | `severity` (`clean`/`breaking`), `matched_hmac_tags`, `changes[]` |
+| `diff_runs` | Optional HTTP `X-TinSuite-Key` / `Payment-Signature` header if paywalled | Compare **two runs** (`baseline` vs `candidate`) for protocol/guardrail/HMAC regressions. | `baseline`, `candidate` (`.tintrace` JSONL) | `severity` (`clean`/`breaking`), `baseline_frame_count`, `candidate_frame_count`, `matched_hmac_tags`, `changes[]` |
 | `export_scenario` | None | Convert request frames (`http_request`, `x402_requirements`, `jsonrpc` with `method`) into TinLab CI YAML. | `cassette`, `suite_name?` (default `"tintrace-exported-suite"`) | `suite_name`, `scenario_count`, `yaml` (`version: 1` targeting `sandbox.tinlab.dev`) |
 
 ---
@@ -80,7 +80,7 @@ TinTrace supports **Streamable HTTP MCP** (`2024-11-05`, `2025-03-26`, `2025-06-
 ### Install CLI & Capture SDKs
 ```bash
 # Prebuilt 4-platform Rust CLI binaries (Linux, macOS, Windows):
-# https://github.com/tinspace/tintrace-action/releases/tag/v0.1.0
+# https://github.com/tinspace/tintrace-action/releases/tag/v0.1.1
 
 # Capture middleware, proxy & redaction tap
 npm install @tinspace/tintrace-hono @tinspace/tintrace-proxy @tinspace/tintrace-tap @tinspace/suite-auth
@@ -91,14 +91,14 @@ npm install @tinspace/tintrace-hono @tinspace/tintrace-proxy @tinspace/tintrace-
 # 1. Verify cryptographic integrity
 tintrace verify session.tintrace
 
-# 2. Explain guardrail, RPC, and settlement failures
-tintrace explain session.tintrace
+# 2. Correlate guardrail, RPC, and settlement failures
+tintrace correlate session.tintrace
 
 # 3. Structural regression diff between baseline and candidate runs
 tintrace diff baseline.tintrace candidate.tintrace
 
 # 4. Export repeatable TinLab Chaos Suite YAML manifest
-tintrace export-scenario session.tintrace --suite-name prod-regression > suite.yaml
+tintrace export-scenario session.tintrace --name prod-regression > suite.yaml
 ```
 
 ### TypeScript SDKs
@@ -108,14 +108,14 @@ tintrace export-scenario session.tintrace --suite-name prod-regression > suite.y
 | `@tinspace/tintrace-hono` | Hono middleware & redaction/event spool primitives |
 | `@tinspace/tintrace-proxy` | Zero-storage recording proxy middleware |
 | `@tinspace/tintrace-tap` | Tinplate guardrail & MCP/A2A/x402 tap recorder |
-| `@tinspace/suite-auth` | Tin Suite Ed25519 / HMAC verification helpers |
+| `@tinspace/suite-auth` | Unified Tin Suite API key & x402 v2 sandbox authorization helpers |
 
 ---
 
 ## 5. GitHub Action Usage
 
 ```yaml
-- uses: tinspace/tintrace-action@v0.1.0
+- uses: tinspace/tintrace-action@v0.1.1
   with:
     mode: diff
     baseline: ./cassettes/baseline.tintrace

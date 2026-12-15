@@ -35,7 +35,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
 
       - name: Verify npm supports OIDC Trusted Publishing
         run: |
@@ -68,6 +67,9 @@ jobs:
             npm --prefix "packages/${pkg_dir}" run typecheck
           done
 
+      - name: Run SDK unit tests
+        run: npx vitest run
+
       - name: Pack @tinspace/* tarballs
         shell: bash
         run: |
@@ -95,7 +97,6 @@ jobs:
         if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
         shell: bash
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
@@ -104,15 +105,11 @@ jobs:
             echo "Dry-run enabled; skipping npm publish."
             exit 0
           fi
-          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            unset NODE_AUTH_TOKEN
-            echo "NPM_TOKEN unset; publishing via GitHub Actions OIDC Trusted Publishing."
-          else
-            echo "NPM_TOKEN set; publishing via bootstrap token."
-          fi
+          unset NODE_AUTH_TOKEN NPM_CONFIG_USERCONFIG
+          echo "Publishing via GitHub Actions OIDC Trusted Publishing."
           for pkg_dir in suite-auth sdk-hono proxy tinplate-tap; do
             (
               cd "packages/${pkg_dir}"
-              npm publish --provenance --access public
+              npm publish --provenance --access public --loglevel verbose
             )
           done

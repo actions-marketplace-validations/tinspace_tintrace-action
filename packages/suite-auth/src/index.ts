@@ -4,8 +4,14 @@ export type TinSuiteProduct = (typeof TIN_SUITE_PRODUCTS)[number];
 export const TIN_SUITE_KEY_PREFIXES = ["ts_live_", "ts_test_", "tp_live_", "tl_live_"] as const;
 export const ALLOWED_SANDBOX_NETWORKS = ["tinlab:mock", "eip155:84532"] as const;
 
+/**
+ * Reference Tin Suite credit weights and Base Sepolia (`eip155:84532`) sandbox x402 v2
+ * atomic USDC amounts (1 USDC = 1,000,000 atomic units).
+ * Note: live hosted TinTrace endpoints remain free within rate caps until paid x402 tiers launch.
+ */
 export const TIN_SUITE_CREDIT_COSTS = {
   "tinplate.guardrail": { credits: 1, x402AtomicUsdc: "500" },
+  /** Planned TinLab scan sandbox reference rate (10 credits / 5000 atomic USDC on Base Sepolia; TinLab live scanning is priced per-suite). */
   "tinlab.scan": { credits: 10, x402AtomicUsdc: "5000" },
   "tintrace.verify": { credits: 1, x402AtomicUsdc: "500" },
   "tintrace.diff": { credits: 3, x402AtomicUsdc: "1500" },
